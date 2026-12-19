@@ -4,7 +4,7 @@ import type { Model } from "@ironcalc/wasm-xlsx";
 import "@ironcalc/workbook/style.css";
 import { addView, encode, initialize, openWorkbook, sheetValues, type WorkbookData } from "./workbook";
 import { col, csv, selectionSummary } from "./grid";
-import { chartRange, MAX_CHART_CELLS } from "./viz";
+import { MAX_CHART_CELLS, readSelection, selectionFromRange, type Selection } from "./viz";
 import { download } from "./storage";
 import { burstOn } from "../celebrate";
 import { usePhone } from "../device";
@@ -72,13 +72,6 @@ const Canvas = memo(function Canvas({ model, canEdit = true }: { model: Model; c
 
 const FMT = { general: "general", currency: '"$"#,##0.00', percent: "0.00%" };
 
-function numOf(text: string): number | null {
-  const t = text.trim();
-  if (!t || /^[A-Za-z#]+$/.test(t)) return null;
-  const n = Number(t.replace(/[^0-9.eE+-]/g, ""));
-  return Number.isFinite(n) ? n : null;
-}
-
 function area(model: Model) {
   const v = model.getSelectedView();
   const [r1, c1, r2, c2] = v.range;
@@ -100,59 +93,7 @@ function styleOf(model: Model) {
   }
 }
 
-type Selection = {
-  sheet: number;
-  top: number;
-  left: number;
-  bottom: number;
-  right: number;
-  cells: { r: number; c: number; text: string; value: number | null }[];
-  single: boolean;
-  total: number;
-  tooLarge: boolean;
-};
-
-function readSelection(model: Model, numericCellsOnly = false): Selection | null {
-  try {
-    const v = model.getSelectedView();
-    const [r1, c1, r2, c2] = v.range;
-    const top = Math.min(r1, r2),
-      left = Math.min(c1, c2),
-      bottom = Math.max(r1, r2),
-      right = Math.max(c1, c2);
-    const range = chartRange(top, left, bottom, right);
-    const cells: Selection["cells"] = [];
-    if (!range.tooLarge)
-      for (let r = top; r <= bottom; r++)
-        for (let c = left; c <= right; c++) {
-          const text = model.getFormattedCellValue(v.sheet, r, c);
-          // IronCalc uses Excel TYPE() codes: 1 is a number, not digit-like text.
-          const value = !numericCellsOnly || model.getCellType(v.sheet, r, c) === 1 ? numOf(text) : null;
-          cells.push({ r, c, text, value });
-        }
-    return { sheet: v.sheet, ...range, cells, single: top === bottom && left === right };
-  } catch {
-    return null;
-  }
-}
-
 const address = (s: Selection) => (s.single ? `${col(s.left - 1)}${s.top}` : `${col(s.left - 1)}${s.top}:${col(s.right - 1)}${s.bottom}`);
-
-function selectionFromRange(model: Model, sheet: number, top: number, left: number, bottom: number, right: number): Selection | null {
-  try {
-    const range = chartRange(top, left, bottom, right);
-    const cells: Selection["cells"] = [];
-    if (!range.tooLarge)
-      for (let r = top; r <= bottom; r++)
-        for (let c = left; c <= right; c++) {
-          const text = model.getFormattedCellValue(sheet, r, c);
-          cells.push({ r, c, text, value: numOf(text) });
-        }
-    return { sheet, ...range, cells, single: top === bottom && left === right };
-  } catch {
-    return null;
-  }
-}
 
 /** The smallest block of cells that holds this sheet's data; used to suggest a chart range. */
 function populatedBlock(model: Model, sheet: number): { top: number; left: number; bottom: number; right: number } | null {
@@ -937,7 +878,7 @@ export default function Sheets({
 
   if (!model) return <p role="status" className="p-4">{error || "Opening spreadsheet…"}</p>;
 
-  const sel = readSelection(model, true);
+  const sel = readSelection(model);
   const st = styleOf(model);
   const font = st?.style.font;
   const alignment = st?.style.alignment;

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { selectionSummary } from "./grid.ts";
-import { chartRange } from "./viz.ts";
+import { initSync, Model } from "@ironcalc/wasm-xlsx";
+import { readFileSync } from "node:fs";
+import { chartRange, readSelection, selectionFromRange } from "./viz.ts";
 
 test("a partial range never reports its sampled values as selection statistics", () => {
   // A1 = 1, A2001 = 99: the sample stops before the last selected row.
@@ -42,4 +44,37 @@ test("a chart reads a 2,000-cell range and explains anything larger", () => {
   assert.equal(chartRange(1, 1, 667, 3).tooLarge, true);
   // A smaller selection charts again.
   assert.deepEqual(chartRange(1, 1, 10, 2), { top: 1, left: 1, bottom: 10, right: 2, total: 20, tooLarge: false });
+});
+
+test("explicit and suggested charts preserve labels containing digits", () => {
+  const wasm = new URL("./wasm_bg.wasm", import.meta.resolve("@ironcalc/wasm-xlsx"));
+  initSync({ module: readFileSync(wasm) });
+  const model = new Model("Quarterly sales", "en", "UTC", "en");
+  try {
+    const cells = [
+      ["Quarter", "Sales"],
+      ["Q1", "20"],
+      ["Q2", "0"],
+      ["Room 101", "=7*5"],
+    ];
+    for (const [r, row] of cells.entries())
+      for (const [c, value] of row.entries())
+        model.setUserInput(0, r + 1, c + 1, value);
+    model.evaluate();
+    model.setSelectedRange(1, 1, 4, 2);
+    const explicit = readSelection(model);
+    model.setSelectedRange(1, 1, 1, 1);
+    const suggested = selectionFromRange(model, 0, 1, 1, 4, 2);
+    assert.ok(explicit && suggested);
+    const expected = [
+      ["Quarter", null], ["Sales", null],
+      ["Q1", null], ["20", 20],
+      ["Q2", null], ["0", 0],
+      ["Room 101", null], ["35", 35],
+    ];
+    const values = (selection: typeof explicit) => selection.cells.map(({ text, value }) => [text, value]);
+    assert.deepEqual({ explicit: values(explicit), suggested: values(suggested) }, { explicit: expected, suggested: expected });
+  } finally {
+    model.free();
+  }
 });
